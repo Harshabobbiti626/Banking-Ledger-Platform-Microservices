@@ -1,0 +1,50 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      routes:
+        # Auth & Account Service
+        - id: auth-service-route
+          uri: ${AUTH_SERVICE_URL:http://localhost:8081}
+          predicates:
+            - Path=/api/v1/auth/**
+
+        # Ledger & Transaction Service
+        - id: ledger-transfers-route
+          uri: ${LEDGER_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/transfers/**
+
+        - id: ledger-accounts-route
+          uri: ${LEDGER_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/accounts/**
+
+        - id: ledger-audit-route
+          uri: ${LEDGER_SERVICE_URL:http://localhost:8082}
+          predicates:
+            - Path=/api/v1/ledger/**
+
+        # Notification & WebSocket Service
+        - id: notification-ws-route
+          uri: ${NOTIFICATION_SERVICE_WS_URL:ws://localhost:8083}
+          predicates:
+            - Path=/ws/**
+
+        - id: notification-api-route
+          uri: ${NOTIFICATION_SERVICE_URL:http://localhost:8083}
+          predicates:
+            - Path=/api/v1/notifications/**
+
+jwt:
+  secret: ${JWT_SECRET:PrismBankingSecretKeyForHighThroughputDistributedLedgerPlatform2026SecureKey!}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,gateway

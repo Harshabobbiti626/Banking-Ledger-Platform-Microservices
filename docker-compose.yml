@@ -1,0 +1,209 @@
+version: '3.8'
+
+services:
+  # -------------------------------------------------------------
+  # Infrastructure: PostgreSQL 16 (Multi-database: auth, ledger, audit)
+  # -------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: apex-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_MULTIPLE_DATABASES: banking_auth,banking_ledger,banking_audit
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Infrastructure: Redis 7 (Distributed Locking & Idempotency)
+  # -------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: apex-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Infrastructure: Apache Kafka (KRaft mode)
+  # -------------------------------------------------------------
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: apex-kafka
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: 'broker,controller'
+      KAFKA_CONTROLLER_QUORUM_VOTERS: '1@kafka:29093'
+      KAFKA_LISTENERS: 'PLAINTEXT://0.0.0.0:9092,PLAINTEXT_HOST://0.0.0.0:29092,CONTROLLER://0.0.0.0:29093'
+      KAFKA_ADVERTISED_LISTENERS: 'PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092'
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: 'CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT'
+      KAFKA_CONTROLLER_LISTENER_NAMES: 'CONTROLLER'
+      KAFKA_INTER_BROKER_LISTENER_NAME: 'PLAINTEXT'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      CLUSTER_ID: '4L622nShTUiT8YPtL3Otac'
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Microservice: Account & Authentication Service (:8081)
+  # -------------------------------------------------------------
+  account-service:
+    build:
+      context: ./services/account-service
+      dockerfile: Dockerfile
+    container_name: apex-account-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/banking_auth
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Microservice: Ledger & Transaction Engine (:8082)
+  # -------------------------------------------------------------
+  ledger-service:
+    build:
+      context: ./services/ledger-service
+      dockerfile: Dockerfile
+    container_name: apex-ledger-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/banking_ledger
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: 6379
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8082:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Microservice: Notification & Audit Service (:8083)
+  # -------------------------------------------------------------
+  notification-service:
+    build:
+      context: ./services/notification-service
+      dockerfile: Dockerfile
+    container_name: apex-notification-service
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/banking_audit
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    ports:
+      - "8083:8083"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Microservice: Edge API Gateway (:8080)
+  # -------------------------------------------------------------
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: apex-api-gateway
+    environment:
+      SERVICES_AUTH_URL: http://account-service:8081
+      SERVICES_LEDGER_URL: http://ledger-service:8082
+      SERVICES_NOTIFICATION_URL: http://notification-service:8083
+      SERVICES_NOTIFICATION_WS_URL: ws://notification-service:8083
+    ports:
+      - "8080:8080"
+    depends_on:
+      - account-service
+      - ledger-service
+      - notification-service
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Frontend: Financial Real-Time Dashboard (:3000)
+  # -------------------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend/dashboard
+      dockerfile: Dockerfile
+    container_name: apex-frontend-dashboard
+    ports:
+      - "3000:80"
+    depends_on:
+      - api-gateway
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Observability: Prometheus Metrics Scraper (:9090)
+  # -------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: apex-prometheus
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+    networks:
+      - apex-network
+
+  # -------------------------------------------------------------
+  # Observability: Grafana Visual Analytics (:3001)
+  # -------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:11.2.0
+    container_name: apex-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: false
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning
+    ports:
+      - "3001:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - apex-network
+
+networks:
+  apex-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
