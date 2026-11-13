@@ -16,13 +16,13 @@
 
 Traditional banking systems and naive microservice architectures suffer from catastrophic failure modes under high concurrency:
 
-| Problem Domain | Naive Implementation Failure Mode | ApexLedger Production Solution |
-| :--- | :--- | :--- |
-| **Data Consistency** | Direct database updates with loose CRUD balance mutations (`UPDATE accounts SET balance = balance + 100`). | **Strict Double-Entry Bookkeeping**: Every transaction persists paired debit and credit journal entries satisfying $\sum \text{Debits} - \sum \text{Credits} = 0.0000$. |
-| **Dual-Write Anomalies** | Writing to the database and immediately publishing to Kafka in separate uncoordinated calls leads to ghost payments if Kafka fails. | **Transactional Outbox Pattern**: Ledger entries and outbox events are committed in the *same local ACID transaction*. A dedicated polling worker dispatches events with exponential backoff. |
-| **Kafka Duplicates** | At-least-once message delivery in Kafka results in duplicate crediting when consumer rebalances occur. | **Transactional Inbox Pattern**: Consumers record message UUIDs in an `inbox_events` table within an ACID transaction, enforcing deterministic exactly-once processing semantics. |
+| Problem Domain                    | Naive Implementation Failure Mode                                                                                                                  | ApexLedger Production Solution                                                                                                                                                                                                         |
+| :-------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Data Consistency**              | Direct database updates with loose CRUD balance mutations (`UPDATE accounts SET balance = balance + 100`).                                         | **Strict Double-Entry Bookkeeping**: Every transaction persists paired debit and credit journal entries satisfying $\sum \text{Debits} - \sum \text{Credits} = 0.0000$.                                                                |
+| **Dual-Write Anomalies**          | Writing to the database and immediately publishing to Kafka in separate uncoordinated calls leads to ghost payments if Kafka fails.                | **Transactional Outbox Pattern**: Ledger entries and outbox events are committed in the _same local ACID transaction_. A dedicated polling worker dispatches events with exponential backoff.                                          |
+| **Kafka Duplicates**              | At-least-once message delivery in Kafka results in duplicate crediting when consumer rebalances occur.                                             | **Transactional Inbox Pattern**: Consumers record message UUIDs in an `inbox_events` table within an ACID transaction, enforcing deterministic exactly-once processing semantics.                                                      |
 | **Concurrency & Race Conditions** | Standard optimistic locking throws exceptions under concurrent withdrawal bursts; standalone Redis locks fail during JVM stop-the-world GC pauses. | **Multi-Layer Defense-in-Depth Fencing**: Edge Redisson distributed locks with deterministic UUID sorting + PostgreSQL pessimistic row locks (`SELECT FOR UPDATE`) + DB check constraints (`CHECK (balance - reserved_balance >= 0)`). |
-| **Audit Ledger Tampering** | Database records can be modified by rogue DBAs or compromised services without detection. | **Cryptographic SHA-256 Running Hash Chain**: Each ledger entry incorporates the cryptographic hash of the immediate prior entry, forming an immutable chained Merkle sequence verifiable on demand. |
+| **Audit Ledger Tampering**        | Database records can be modified by rogue DBAs or compromised services without detection.                                                          | **Cryptographic SHA-256 Running Hash Chain**: Each ledger entry incorporates the cryptographic hash of the immediate prior entry, forming an immutable chained Merkle sequence verifiable on demand.                                   |
 
 ---
 
@@ -85,13 +85,17 @@ flowchart TD
 ## 3. Core Mathematical & Engineering Invariants
 
 ### A. Strict Double-Entry Ledger Bookkeeping
+
 Every transaction is posted as an immutable `JournalEntryEntity` comprising two or more `LedgerEntryEntity` records:
 $$\Delta \text{Balance} = \sum_{i=1}^{n} \text{Amount}_i \cdot \text{Sign}(\text{Direction}_i) = 0.0000$$
+
 - Accounts maintain four-decimal precision (`DECIMAL(19,4)`), eliminating floating-point rounding errors.
 - Monotonic balance increments and decrements are recorded in an append-only ledger.
 
 ### B. Multi-Layer Concurrency Fencing
+
 To prevent balance overdrafts and deadlocks under concurrent load:
+
 1. **Redisson Distributed Locks**: The system acquires locks in lexicographical order by account UUID, mathematically eliminating circular wait conditions (deadlock prevention).
 2. **PostgreSQL Pessimistic Row Locking**: Within the database transaction, accounts are locked via `SELECT ... FOR UPDATE` ordered deterministically by ID.
 3. **Database Check Constraints**: Enforced at the engine level:
@@ -101,6 +105,7 @@ To prevent balance overdrafts and deadlocks under concurrent load:
    ```
 
 ### C. Cryptographic SHA-256 Running Hash Chain
+
 Every ledger entry computes an immutable running hash based on its predecessor:
 $$H_n = \text{SHA-256}\Big(H_{n-1} \,\|\, \text{EntryID} \,\|\, \text{AccountID} \,\|\, \text{Direction} \,\|\, \text{Amount} \,\|\, \text{RunningBalance} \,\|\, \text{Timestamp}\Big)$$
 Any unauthorized modification of historical rows causes instant hash divergence, detected by the on-demand integrity audit endpoint (`GET /api/v1/ledger/verify-integrity`).
@@ -110,10 +115,12 @@ Any unauthorized modification of historical rows causes instant hash divergence,
 ## 4. Quick Start in 3 Commands
 
 ### Prerequisites
+
 - Docker & Docker Compose v2+
 - (Optional for local development): Java 21 LTS, Node.js 20+, Maven 3.9+
 
 ### 1. Build Backend Microservices & Frontend
+
 ```bash
 # Build all backend Java microservices into JAR artifacts
 mvn clean package -DskipTests
@@ -123,16 +130,19 @@ cd frontend/dashboard && npm install && npm run build && cd ../..
 ```
 
 ### 2. Launch Full Microservices Ecosystem
+
 ```bash
 docker compose up --build -d
 ```
 
 ### 3. Verify System Health
+
 Open your browser to the services:
+
 - **Financial Dashboard**: [http://localhost:3000](http://localhost:3000)
 - **API Gateway**: [http://localhost:8080/actuator/health](http://localhost:8080/actuator/health)
 - **Prometheus Metrics**: [http://localhost:9090](http://localhost:9090)
-- **Grafana Observability**: [http://localhost:3001](http://localhost:3001) *(Credentials: `admin` / `admin`)*
+- **Grafana Observability**: [http://localhost:3001](http://localhost:3001) _(Credentials: `admin` / `admin`)_
 
 ---
 
@@ -141,22 +151,25 @@ Open your browser to the services:
 The platform seeds realistic financial accounts and authenticated users via Flyway migrations:
 
 ### Authenticated Personas (`password123`)
+
 - `alice` (Role: `ROLE_USER`)
 - `bob` (Role: `ROLE_MERCHANT`)
 - `auditor` (Role: `ROLE_AUDITOR`)
 
 ### Seed Financial Accounts
-| Account Holder | Account Number | Type | Currency | Initial Balance |
-| :--- | :--- | :--- | :--- | :--- |
-| Alice Checking | `ACC-10001` | `ASSET` | `USD` | $10,000.00 |
-| Bob Merchant Reserve | `ACC-10002` | `LIABILITY` | `USD` | $50,000.00 |
-| Operational Vault | `ACC-10003` | `ASSET` | `USD` | $250,000.00 |
+
+| Account Holder       | Account Number | Type        | Currency | Initial Balance |
+| :------------------- | :------------- | :---------- | :------- | :-------------- |
+| Alice Checking       | `ACC-10001`    | `ASSET`     | `USD`    | $10,000.00      |
+| Bob Merchant Reserve | `ACC-10002`    | `LIABILITY` | `USD`    | $50,000.00      |
+| Operational Vault    | `ACC-10003`    | `ASSET`     | `USD`    | $250,000.00     |
 
 ---
 
 ## 6. API Reference & Contract Examples
 
 ### 1. Execute Double-Entry Transfer
+
 ```http
 POST /api/v1/transfers HTTP/1.1
 Host: localhost:8080
@@ -174,6 +187,7 @@ Idempotency-Key: a4c89140-5e36-4d57-897b-99f6b9576b25
 ```
 
 #### Successful Settlement Response (`200 OK`)
+
 ```json
 {
   "success": true,
@@ -183,7 +197,7 @@ Idempotency-Key: a4c89140-5e36-4d57-897b-99f6b9576b25
     "status": "SETTLED",
     "sourceAccountId": "a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d",
     "destinationAccountId": "b2c3d4e5-f6a7-8b9c-0d1e-2f3a4b5c6d7e",
-    "amount": 250.0000,
+    "amount": 250.0,
     "currency": "USD",
     "createdAt": "2026-11-13T17:00:00.120Z",
     "settledAt": "2026-11-13T17:00:00.125Z"
@@ -193,11 +207,13 @@ Idempotency-Key: a4c89140-5e36-4d57-897b-99f6b9576b25
 ```
 
 ### 2. Verify Cryptographic Ledger Integrity
+
 ```http
 GET /api/v1/ledger/verify-integrity HTTP/1.1
 Host: localhost:8080
 Authorization: Bearer <JWT_TOKEN>
 ```
+
 ```json
 {
   "success": true,
@@ -215,6 +231,7 @@ Authorization: Bearer <JWT_TOKEN>
 ## 7. Real-Time STOMP WebSocket Protocol
 
 The React client establishes a persistent connection over SockJS to `/ws`:
+
 - **Broker Prefix**: `/topic`
 - **Global Transaction Feed**: `/topic/transactions`
 - **Account-Specific Stream**: `/topic/accounts/{accountId}/transactions`
@@ -225,15 +242,21 @@ When a transfer is committed, the Transactional Outbox worker publishes a `Trans
 
 ## 8. Troubleshooting Playbook
 
-| Symptom | Probable Cause | Remediation |
-| :--- | :--- | :--- |
-| `RedisConnectionException` in standalone test run | Redis daemon is not running on `localhost:6379`. | `RedissonDistributedLockService` features an automatic resilient fallback to local in-memory reentrant locks if Redis is unreachable during isolated unit testing. |
-| `chk_accounts_balance_non_negative` violation | Overdraft attempted beyond account available balance. | Expected behavior. Verify source balance before issuing transfer; client receives HTTP 400 with descriptive error detail. |
-| Kafka `GroupCoordinatorNotAvailableException` | KRaft broker is initializing consensus. | Allow 5-10 seconds for initial cluster quorum formation. The services include retry backoff policies. |
+| Symptom                                           | Probable Cause                                        | Remediation                                                                                                                                                        |
+| :------------------------------------------------ | :---------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RedisConnectionException` in standalone test run | Redis daemon is not running on `localhost:6379`.      | `RedissonDistributedLockService` features an automatic resilient fallback to local in-memory reentrant locks if Redis is unreachable during isolated unit testing. |
+| `chk_accounts_balance_non_negative` violation     | Overdraft attempted beyond account available balance. | Expected behavior. Verify source balance before issuing transfer; client receives HTTP 400 with descriptive error detail.                                          |
+| Kafka `GroupCoordinatorNotAvailableException`     | KRaft broker is initializing consensus.               | Allow 5-10 seconds for initial cluster quorum formation. The services include retry backoff policies.                                                              |
 
 ---
 
-## 9. GitHub Repository Metadata
+## 9. Production Observability & SLO Matrix
 
-- **Concise Description**: High-throughput distributed double-entry banking ledger and event-driven settlement platform built with Java 21, Spring Boot 3, Kafka, Redis, PostgreSQL, and React.
-- **Topics**: `banking-platform`, `event-driven-architecture`, `double-entry-bookkeeping`, `spring-boot-3`, `java-21`, `apache-kafka`, `redis-distributed-lock`, `postgresql-acid`, `transactional-outbox`, `transactional-inbox`, `cryptographic-hash-chain`, `react-18`, `typescript`, `tailwind-css`, `tanstack-query`, `stomp-websocket`, `docker-compose`, `kubernetes-manifests`, `prometheus-grafana`, `fintech`
+| Operational Metric | Target SLO | Monitoring Probe / Query |
+| :--- | :--- | :--- |
+| **Transfer Settlement Latency (P99)** | `< 5.0ms` | `histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket{uri="/api/v1/transfers"}[1m])) by (le))` |
+| **Ledger Invariant Zero-Sum Divergence** | `0.0000` (Strict 0) | `GET /api/v1/ledger/verify-integrity` (returns `intact: true`) |
+| **Transactional Outbox Lag** | `< 500ms` | `SELECT COUNT(*) FROM outbox_events WHERE status = 'PENDING' AND created_at < NOW() - INTERVAL '5 seconds'` |
+| **Transactional Inbox Duplicate Defense** | `100% deduplicated` | Handled via PostgreSQL unique index on `inbox_events.event_id` |
+| **HikariCP Connection Pool Exhaustion** | `< 80% active` | `hikaricp_connections_active{app="ledger-service"}` |
+
