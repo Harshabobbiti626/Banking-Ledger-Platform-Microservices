@@ -16,11 +16,7 @@ public class TransferKafkaConsumer {
     private final NotificationDispatcherService notificationDispatcherService;
     private final ObjectMapper objectMapper;
 
-    @KafkaListener(
-            topics = "transfer.settled",
-            groupId = "${spring.kafka.consumer.group-id:notification-audit-group}",
-            autoStartup = "${notification.kafka.enabled:true}"
-    )
+    @KafkaListener(topics = "transfer.settled", groupId = "${spring.kafka.consumer.group-id:notification-audit-group}", autoStartup = "${notification.kafka.enabled:true}")
     public void onTransferSettled(String payload) {
         try {
             log.info("Received Kafka event on topic 'transfer.settled'");

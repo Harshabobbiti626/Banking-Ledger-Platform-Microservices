@@ -27,11 +27,9 @@ public class NotificationController {
 
     @GetMapping("/audit-logs")
     public ResponseEntity<ApiResponse<List<AuditLogEntity>>> getAuditLogs(
-            @RequestParam(value = "limit", defaultValue = "50") int limit
-    ) {
+            @RequestParam(value = "limit", defaultValue = "50") int limit) {
         List<AuditLogEntity> logs = auditLogRepository.findAllByOrderByCreatedAtDesc(
-                PageRequest.of(0, limit)
-        ).getContent();
+                PageRequest.of(0, limit)).getContent();
         return ResponseEntity.ok(ApiResponse.ok(logs));
     }
 
