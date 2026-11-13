@@ -20,7 +20,8 @@ class DeterministicLockOrderingTest {
             UUID firstLock = source.compareTo(destination) < 0 ? source : destination;
             UUID secondLock = source.compareTo(destination) < 0 ? destination : source;
 
-            // Invariant: firstLock must strictly precede secondLock in lexicographical ordering
+            // Invariant: firstLock must strictly precede secondLock in lexicographical
+            // ordering
             assertTrue(firstLock.compareTo(secondLock) <= 0,
                     "First lock UUID must be less than or equal to second lock UUID");
         }

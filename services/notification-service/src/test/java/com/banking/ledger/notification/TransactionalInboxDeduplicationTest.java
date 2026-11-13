@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.time.Instant;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,8 +35,9 @@ class TransactionalInboxDeduplicationTest {
         InboxEventEntity entity = InboxEventEntity.builder()
                 .eventId(eventId)
                 .eventType("transfer.settled")
+                .aggregateId(UUID.randomUUID().toString())
                 .payload("{\"test\": true}")
-                .processed(true)
+                .processedAt(Instant.now())
                 .build();
         inboxEventRepository.save(entity);
 

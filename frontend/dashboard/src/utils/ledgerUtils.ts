@@ -18,3 +18,4 @@ export const formatLedgerAmount = (amount: number, currency: string = 'USD'): st
     maximumFractionDigits: 4,
   }).format(amount);
 };
+
