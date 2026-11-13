@@ -20,6 +20,7 @@
         <dependency>
             <groupId>com.banking.ledger</groupId>
             <artifactId>common-dto</artifactId>
+            <version>${project.version}</version>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
